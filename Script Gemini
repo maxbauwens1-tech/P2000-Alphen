@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="theme-color" content="#000000">
+  <title>P2000 Alphen</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      background-color: #000000;
+      color: #FF0000;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      margin: 0;
+      padding: max(16px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    h1 {
+      color: #FF3333;
+      font-size: clamp(1.1rem, 4.5vw, 1.9rem);
+      border-bottom: 2px solid #550000;
+      padding-bottom: 10px;
+      margin: 0;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    #meldingen-container {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      flex: 1;
+    }
+    .melding {
+      font-size: clamp(1.05rem, 4.2vw, 1.55rem);
+      font-weight: 700;
+      padding: 14px 16px;
+      border-left: 5px solid #FF0000;
+      background-color: #140000;
+      line-height: 1.35;
+      overflow-wrap: anywhere;
+    }
+    .status {
+      color: #990000;
+      font-size: 0.85rem;
+    }
+  </style>
+</head>
+<body>
+  <h1>P2000 - Alphen aan den Rijn</h1>
+  <div id="meldingen-container">
+    <div class="melding">Meldingen worden opgehaald...</div>
+  </div>
+  <div class="status" id="status">Nog niet bijgewerkt</div>
+
+  <script>
+    const targetUrl = 'https://monitor.p2000alarm.nl/plaats/Alphen+aan+den+Rijn';
+    const verversSnelheidMs = 15000;
+
+    async function haalHtmlViaProxies() {
+      const ts = Date.now();
+      const endpoints = [
+        {
+          url: `https://api.allorigins.win/get?url=${encodeURIComponent(targetUrl)}&t=${ts}`,
+          extract: async (res) => (await res.json()).contents
+        },
+        {
+          url: `https://corsproxy.io/?${encodeURIComponent(targetUrl)}`,
+          extract: async (res) => await res.text()
+        }
+      ];
+
+      let laatsteFout = null;
+      for (const ep of endpoints) {
+        try {
+          const res = await fetch(ep.url, { cache: 'no-store' });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const html = await ep.extract(res);
+          if (html && html.length > 200) return html;
+        } catch (err) {
+          laatsteFout = err;
+        }
+      }
+      throw laatsteFout || new Error('Geen proxy bereikbaar');
+    }
+
+    function toonMeldingen(meldingen) {
+      const container = document.getElementById('meldingen-container');
+      container.replaceChildren();
+
+      if (!meldingen.length) {
+        const div = document.createElement('div');
+        div.className = 'melding';
+        div.textContent = 'Geen recente meldingen gevonden of paginastructuur gewijzigd.';
+        container.appendChild(div);
+        return;
+      }
+
+      meldingen.forEach((tekst, i) => {
+        const div = document.createElement('div');
+        div.className = 'melding';
+        div.textContent = `${i + 1}. ${tekst}`;
+        container.appendChild(div);
+      });
+    }
+
+    async function update() {
+      const statusEl = document.getElementById('status');
+      try {
+        const html = await haalHtmlViaProxies();
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const items = Array.from(doc.querySelectorAll('.melding, .alert, .incident, tr'));
+        const gevonden = [];
+
+        for (const item of items) {
+          const tekst = (item.textContent || '').replace(/\s+/g, ' ').trim();
+          if (
+            tekst.length > 15 &&
+            (tekst.includes('Alphen') || tekst.includes('Prio') || /\b[AB][12]\b/.test(tekst)) &&
+            !gevonden.includes(tekst)
+          ) {
+            gevonden.push(tekst);
+          }
+          if (gevonden.length === 3) break;
+        }
+
+        toonMeldingen(gevonden);
+        const tijd = new Date().toLocaleTimeString('nl-NL');
+        statusEl.textContent = `Update: ${tijd} (elke ${verversSnelheidMs / 1000}s)`;
+      } catch (err) {
+        statusEl.textContent = `Fout: ${err.message} — nieuwe poging over ${verversSnelheidMs / 1000}s`;
+      }
+    }
+
+    update();
+    setInterval(update, verversSnelheidMs);
+  </script>
+</body>
+</html>
